@@ -1,0 +1,9 @@
+venv/
+.venv/
+__pycache__/
+*.pyc
+.streamlit/secrets.toml
+cameras.json
+dataset/
+additional_dataset/
+dataset.zip
