@@ -25,252 +25,6 @@ st.set_page_config(
 
 
 # =========================================================
-# MAIN SENZSAFE THEME & APPEARANCE (UI ONLY - NO LOGIC CHANGES)
-# =========================================================
-
-def apply_senzsafe_theme():
-    st.markdown(
-        """
-        <style>
-            @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
-
-            html, body, [class*="css"], .stApp {
-                font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif !important;
-                background-color: #0d1522;
-                color: #f8fafc;
-                font-size: 14px;
-            }
-
-            /* Top Header Bar */
-            header[data-testid="stHeader"] {
-                background-color: #111b2b;
-                border-bottom: 1px solid #1e2d44;
-            }
-
-            /* Left Sidebar (Signature SenzSafe Royal Blue) */
-            section[data-testid="stSidebar"] {
-                background: linear-gradient(180deg, #002b6b 0%, #001f4d 100%);
-                border-right: 1px solid #0f3a7d;
-            }
-
-            section[data-testid="stSidebar"] * {
-                font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif !important;
-                color: #e2e8f0;
-            }
-
-            /* Sidebar Menu Buttons */
-            section[data-testid="stSidebar"] .stButton > button {
-                font-size: 13.5px !important;
-                letter-spacing: 0.01em;
-                text-align: left;
-                justify-content: flex-start;
-                padding: 8px 12px;
-            }
-
-            section[data-testid="stSidebar"] .stButton > button[kind="primary"] {
-                background-color: #1e6bf1;
-                border: 1px solid #3b82f6;
-                border-radius: 8px;
-                color: #ffffff;
-                font-weight: 600;
-            }
-
-            section[data-testid="stSidebar"] .stButton > button[kind="secondary"] {
-                background-color: transparent;
-                border: 1px solid transparent;
-                border-radius: 8px;
-                color: #cbd5e1;
-                font-weight: 500;
-            }
-
-            section[data-testid="stSidebar"] .stButton > button[kind="secondary"]:hover {
-                background-color: rgba(30, 107, 241, 0.25);
-                border: 1px solid rgba(59, 130, 246, 0.45);
-                color: #ffffff;
-            }
-
-            /* Main Content Headings & Hierarchy */
-            h1 {
-                font-size: 26px !important;
-                font-weight: 700 !important;
-                line-height: 1.25 !important;
-                letter-spacing: -0.02em !important;
-                color: #f8fafc !important;
-                margin-bottom: 4px !important;
-            }
-
-            h2 {
-                font-size: 18px !important;
-                font-weight: 600 !important;
-                line-height: 1.35 !important;
-                letter-spacing: -0.01em !important;
-                color: #e2e8f0 !important;
-            }
-
-            h3 {
-                font-size: 15px !important;
-                font-weight: 600 !important;
-                line-height: 1.4 !important;
-                color: #cbd5e1 !important;
-            }
-
-            p, .stMarkdown, label {
-                font-size: 13.5px !important;
-                line-height: 1.5 !important;
-            }
-
-            /* Metric Cards (Dashboard & Live Monitoring) */
-            div[data-testid="stMetric"] {
-                background-color: #162032;
-                border: 1px solid #26354d;
-                border-radius: 10px;
-                padding: 16px 18px;
-                box-shadow: 0 4px 12px rgba(0, 0, 0, 0.25);
-            }
-
-            div[data-testid="stMetricLabel"] {
-                font-size: 11.5px !important;
-                font-weight: 600 !important;
-                text-transform: uppercase;
-                letter-spacing: 0.06em;
-                color: #94a3b8 !important;
-            }
-
-            div[data-testid="stMetricValue"] {
-                font-size: 28px !important;
-                font-weight: 700 !important;
-                line-height: 1.15 !important;
-                letter-spacing: -0.02em;
-                color: #f8fafc !important;
-            }
-
-            /* Primary Buttons (Main Area) */
-            .stButton > button[kind="primary"] {
-                background-color: #1e6bf1;
-                border: 1px solid #3b82f6;
-                border-radius: 8px;
-                color: #ffffff;
-                font-size: 13px !important;
-                font-weight: 600;
-                letter-spacing: 0.03em;
-            }
-
-            .stButton > button[kind="primary"]:hover {
-                background-color: #1558d6;
-                border-color: #60a5fa;
-            }
-
-            /* Secondary Buttons (Main Area) */
-            .stButton > button[kind="secondary"] {
-                background-color: #162032;
-                border: 1px solid #2d3f5a;
-                border-radius: 8px;
-                color: #e2e8f0;
-                font-size: 13px !important;
-                font-weight: 500;
-            }
-
-            .stButton > button[kind="secondary"]:hover {
-                border-color: #1e6bf1;
-                color: #ffffff;
-            }
-
-            /* Compact Form Submit Button */
-            div[data-testid="stFormSubmitButton"] > button {
-                width: auto !important;
-                min-width: 120px;
-                padding: 6px 18px;
-            }
-
-            /* Status Boxes (st.success / st.warning / st.error / st.info) */
-            div[data-testid="stAlert"] {
-                border-radius: 10px;
-                border-width: 1px;
-                border-style: solid;
-                font-size: 13px !important;
-            }
-
-            /* Dataframes / Event History Table */
-            div[data-testid="stDataFrame"] {
-                background-color: #162032;
-                border: 1px solid #26354d;
-                border-radius: 10px;
-                padding: 4px;
-                font-size: 13px !important;
-            }
-
-            /* Dividers */
-            hr {
-                border-color: #1e2d44 !important;
-            }
-
-            /* Live Camera Image Border */
-            div[data-testid="stImage"] img {
-                border-radius: 10px;
-                border: 1px solid #26354d;
-            }
-
-            /* Restore Streamlit Material Icons (fixes "keyboard_double" text) */
-            [data-testid="stIconMaterial"],
-            [data-testid="stSidebarCollapseButton"] span,
-            [data-testid="collapsedControl"] span,
-            .material-icons,
-            .material-symbols-rounded {
-                font-family: "Material Symbols Rounded", "Material Icons" !important;
-                font-variant-ligatures: normal !important;
-            }
-        </style>
-        """,
-        unsafe_allow_html=True,
-    )
-
-
-def render_senzsafe_logo(width_px=220, subtitle=None):
-    subtitle_html = (
-        f'<div style="font-size:11px;font-weight:600;letter-spacing:0.12em;'
-        f'color:#94a3b8;text-transform:uppercase;margin-top:6px;">{subtitle}</div>'
-        if subtitle else ""
-    )
-    st.markdown(
-        f"""
-        <div style="display:flex;flex-direction:column;align-items:flex-start;margin-bottom:6px;">
-            <svg width="{width_px}" viewBox="0 0 400 72" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="SENZSAFE">
-                <!-- S (Red) -->
-                <path d="M46 21C46 14 39 10 27 10C14 10 7 15 7 24C7 33 15 36 27 38C36 40 39 42 39 46C39 50 34 53 26 53C18 53 14 50 13 45H5C6 55 14 61 26 61C40 61 48 55 48 45C48 35 39 32 28 30C19 28 16 26 16 23C16 19 20 17 27 17C34 17 37 19 38 23L46 21Z" fill="#E11D38"/>
-                <!-- E (Blue 3-bar + dot) -->
-                <circle cx="67" cy="15" r="5.5" fill="#0EA5E9"/>
-                <rect x="62" y="25" width="24" height="7" rx="3.5" fill="#0EA5E9"/>
-                <rect x="62" y="38" width="33" height="7" rx="3.5" fill="#0EA5E9"/>
-                <rect x="62" y="51" width="42" height="8" rx="4" fill="#0EA5E9"/>
-                <!-- N (Red) -->
-                <path d="M118 60V11H127L150 45V11H159V60H150L127 26V60H118Z" fill="#E11D38"/>
-                <!-- Z (Blue circuit outline) -->
-                <path d="M174 13H213V21L187 51H214V60H172V52L198 22H174V13Z" stroke="#0EA5E9" stroke-width="4" stroke-linejoin="round"/>
-                <circle cx="178" cy="17" r="3" fill="#0EA5E9"/>
-                <circle cx="209" cy="17" r="3" fill="#0EA5E9"/>
-                <circle cx="178" cy="56" r="3" fill="#0EA5E9"/>
-                <circle cx="209" cy="56" r="3" fill="#0EA5E9"/>
-                <!-- S (Red) -->
-                <path d="M266 21C266 14 259 10 247 10C234 10 227 15 227 24C227 33 235 36 247 38C256 40 259 42 259 46C259 50 254 53 246 53C238 53 234 50 233 45H225C226 55 234 61 246 61C260 61 268 55 268 45C268 35 259 32 248 30C239 28 236 26 236 23C236 19 240 17 247 17C254 17 257 19 258 23L266 21Z" fill="#E11D38"/>
-                <!-- A (Red) -->
-                <path d="M276 60L294 11H304L322 60H312L308 48H290L286 60H276ZM293 40H305L299 22L293 40Z" fill="#E11D38"/>
-                <!-- F (Red vertical + separated Blue bars) -->
-                <rect x="336" y="11" width="9" height="49" fill="#E11D38"/>
-                <circle cx="357" cy="15" r="5.5" fill="#0EA5E9"/>
-                <rect x="352" y="25" width="22" height="7" rx="3.5" fill="#0EA5E9"/>
-                <rect x="352" y="38" width="30" height="7" rx="3.5" fill="#0EA5E9"/>
-            </svg>
-            {subtitle_html}
-        </div>
-        """,
-        unsafe_allow_html=True,
-    )
-
-
-apply_senzsafe_theme()
-
-
-# =========================================================
 # CONFIGURATION & CAMERA STORAGE
 # =========================================================
 
@@ -324,6 +78,7 @@ def save_cameras_config(cameras):
 
 defaults = {
     "page": "Dashboard",
+    "theme": "Dark",
     "cameras": None,
     "events": [],
     "last_alert_time": {},
@@ -345,6 +100,305 @@ for key, value in defaults.items():
 
 if st.session_state.cameras is None:
     st.session_state.cameras = load_cameras_config()
+
+
+# =========================================================
+# MAIN SENZSAFE THEME & APPEARANCE (DARK + LIGHT)
+# =========================================================
+
+def apply_senzsafe_theme(theme="Dark"):
+    is_light = theme == "Light"
+
+    app_bg = "#f4f7fb" if is_light else "#0d1522"
+    text_color = "#0f172a" if is_light else "#f8fafc"
+    header_bg = "#ffffff" if is_light else "#111b2b"
+    header_border = "#e2e8f0" if is_light else "#1e2d44"
+
+    # Deep navy sidebar matching your reference screenshots in both modes
+    sidebar_bg = (
+        "linear-gradient(180deg, #071b3a 0%, #051329 100%)"
+        if is_light else
+        "linear-gradient(180deg, #002b6b 0%, #001f4d 100%)"
+    )
+    sidebar_border = "#0f2952" if is_light else "#0f3a7d"
+    sidebar_text = "#e2e8f0"
+    sidebar_sec_text = "#cbd5e1"
+    sidebar_hover_bg = "rgba(37, 99, 235, 0.28)" if is_light else "rgba(30, 107, 241, 0.25)"
+    sidebar_hover_border = "rgba(96, 165, 250, 0.45)"
+    sidebar_hover_text = "#ffffff"
+
+    h1_color = "#0f172a" if is_light else "#f8fafc"
+    h2_color = "#1e293b" if is_light else "#e2e8f0"
+    h3_color = "#334155" if is_light else "#cbd5e1"
+
+    metric_bg = "#ffffff" if is_light else "#162032"
+    metric_border = "#e2e8f0" if is_light else "#26354d"
+    metric_label = "#64748b" if is_light else "#94a3b8"
+    metric_val = "#0f172a" if is_light else "#f8fafc"
+
+    sec_btn_bg = "#ffffff" if is_light else "#162032"
+    sec_btn_border = "#cbd5e1" if is_light else "#2d3f5a"
+    sec_btn_text = "#0f172a" if is_light else "#e2e8f0"
+
+    df_bg = "#ffffff" if is_light else "#162032"
+    hr_color = "#e2e8f0" if is_light else "#1e2d44"
+    img_border = "#cbd5e1" if is_light else "#26354d"
+
+    st.markdown(
+        f"""
+        <style>
+            @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
+
+            html, body, [class*="css"], .stApp {{
+                font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif !important;
+                background-color: {app_bg};
+                color: {text_color};
+                font-size: 14px;
+            }}
+
+            /* Top Header Bar */
+            header[data-testid="stHeader"] {{
+                background-color: {header_bg};
+                border-bottom: 1px solid {header_border};
+            }}
+
+            /* Left Sidebar */
+            section[data-testid="stSidebar"] {{
+                background: {sidebar_bg};
+                border-right: 1px solid {sidebar_border};
+            }}
+
+            section[data-testid="stSidebar"] * {{
+                font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif !important;
+                color: {sidebar_text};
+            }}
+
+            section[data-testid="stSidebar"] .block-container {{
+                padding-top: 1rem !important;
+                padding-bottom: 1rem !important;
+            }}
+
+            section[data-testid="stSidebar"] div[data-testid="stVerticalBlock"] {{
+                gap: 0.25rem;
+            }}
+
+            section[data-testid="stSidebar"] hr {{
+                margin: 0.45rem 0 !important;
+                border-color: rgba(148, 163, 184, 0.22) !important;
+            }}
+
+            /* Sidebar Menu Buttons */
+            section[data-testid="stSidebar"] .stButton > button {{
+                font-size: 13.5px !important;
+                letter-spacing: 0.01em;
+                text-align: left;
+                justify-content: flex-start;
+                padding: 7px 12px;
+                margin-bottom: 0px;
+            }}
+
+            section[data-testid="stSidebar"] .stButton > button[kind="primary"] {{
+                background-color: #2563eb;
+                border: 1px solid #3b82f6;
+                border-radius: 8px;
+                color: #ffffff;
+                font-weight: 600;
+            }}
+
+            section[data-testid="stSidebar"] .stButton > button[kind="secondary"] {{
+                background-color: transparent;
+                border: 1px solid transparent;
+                border-radius: 8px;
+                color: {sidebar_sec_text};
+                font-weight: 500;
+            }}
+
+            section[data-testid="stSidebar"] .stButton > button[kind="secondary"]:hover {{
+                background-color: {sidebar_hover_bg};
+                border: 1px solid {sidebar_hover_border};
+                color: {sidebar_hover_text};
+            }}
+
+            /* Main Content Headings & Hierarchy */
+            h1 {{
+                font-size: 26px !important;
+                font-weight: 700 !important;
+                line-height: 1.25 !important;
+                letter-spacing: -0.02em !important;
+                color: {h1_color} !important;
+                margin-bottom: 4px !important;
+            }}
+
+            h2 {{
+                font-size: 18px !important;
+                font-weight: 600 !important;
+                line-height: 1.35 !important;
+                letter-spacing: -0.01em !important;
+                color: {h2_color} !important;
+            }}
+
+            h3 {{
+                font-size: 15px !important;
+                font-weight: 600 !important;
+                line-height: 1.4 !important;
+                color: {h3_color} !important;
+            }}
+
+            p, .stMarkdown, label {{
+                font-size: 13.5px !important;
+                line-height: 1.5 !important;
+            }}
+
+            /* Metric Cards (Dashboard & Live Monitoring) */
+            div[data-testid="stMetric"] {{
+                background-color: {metric_bg};
+                border: 1px solid {metric_border};
+                border-radius: 12px;
+                padding: 16px 18px;
+                box-shadow: {'0 1px 3px rgba(15, 23, 42, 0.06)' if is_light else '0 4px 12px rgba(0, 0, 0, 0.25)'};
+            }}
+
+            div[data-testid="stMetricLabel"] {{
+                font-size: 11.5px !important;
+                font-weight: 600 !important;
+                text-transform: uppercase;
+                letter-spacing: 0.06em;
+                color: {metric_label} !important;
+            }}
+
+            div[data-testid="stMetricValue"] {{
+                font-size: 28px !important;
+                font-weight: 700 !important;
+                line-height: 1.15 !important;
+                letter-spacing: -0.02em;
+                color: {metric_val} !important;
+            }}
+
+            /* Primary Buttons (Main Area) */
+            .stButton > button[kind="primary"] {{
+                background-color: #2563eb;
+                border: 1px solid #3b82f6;
+                border-radius: 8px;
+                color: #ffffff;
+                font-size: 13px !important;
+                font-weight: 600;
+                letter-spacing: 0.03em;
+            }}
+
+            .stButton > button[kind="primary"]:hover {{
+                background-color: #1d4ed8;
+                border-color: #60a5fa;
+            }}
+
+            /* Secondary Buttons (Main Area) */
+            .stButton > button[kind="secondary"] {{
+                background-color: {sec_btn_bg};
+                border: 1px solid {sec_btn_border};
+                border-radius: 8px;
+                color: {sec_btn_text};
+                font-size: 13px !important;
+                font-weight: 500;
+            }}
+
+            .stButton > button[kind="secondary"]:hover {{
+                border-color: #2563eb;
+            }}
+
+            /* Compact Form Submit Button */
+            div[data-testid="stFormSubmitButton"] > button {{
+                width: auto !important;
+                min-width: 120px;
+                padding: 6px 18px;
+            }}
+
+            /* Status Boxes */
+            div[data-testid="stAlert"] {{
+                border-radius: 10px;
+                border-width: 1px;
+                border-style: solid;
+                font-size: 13px !important;
+            }}
+
+            /* Dataframes / Event History Table */
+            div[data-testid="stDataFrame"] {{
+                background-color: {df_bg};
+                border: 1px solid {metric_border};
+                border-radius: 12px;
+                padding: 4px;
+                font-size: 13px !important;
+            }}
+
+            /* Dividers */
+            hr {{
+                border-color: {hr_color} !important;
+            }}
+
+            /* Live Camera Image Border */
+            div[data-testid="stImage"] img {{
+                border-radius: 10px;
+                border: 1px solid {img_border};
+            }}
+
+            /* Restore Streamlit Material Icons */
+            [data-testid="stIconMaterial"],
+            [data-testid="stSidebarCollapseButton"] span,
+            [data-testid="collapsedControl"] span,
+            .material-icons,
+            .material-symbols-rounded {{
+                font-family: "Material Symbols Rounded", "Material Icons" !important;
+                font-variant-ligatures: normal !important;
+            }}
+        </style>
+        """,
+        unsafe_allow_html=True,
+    )
+
+
+def render_senzsafe_logo(width_px=220, subtitle=None):
+    subtitle_html = (
+        f'<div style="font-size:11px;font-weight:600;letter-spacing:0.12em;'
+        f'color:#94a3b8;text-transform:uppercase;margin-top:4px;">{subtitle}</div>'
+        if subtitle else ""
+    )
+    # Matches the SENZSAFE mark: S(red), E(blue bars), N(red), Z(circuit blue), S(red), A(red), F(red), E(blue bars)
+    st.markdown(
+        f"""
+        <div style="display:flex;flex-direction:column;align-items:flex-start;margin-bottom:0px;">
+            <svg width="{width_px}" viewBox="0 0 435 76" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="SENZSAFE">
+                <!-- S (Red) -->
+                <path d="M48 22C48 14 40 10 27 10C13 10 6 16 6 25C6 35 15 38 28 40C37 42 40 44 40 48C40 53 35 56 26 56C17 56 13 53 12 47H4C5 58 14 64 27 64C42 64 50 58 50 47C50 36 41 33 29 31C19 29 16 27 16 23C16 19 20 17 28 17C35 17 39 19 40 24L48 22Z" fill="#E11D38"/>
+                <!-- E (Blue 3-bar + dot) -->
+                <circle cx="71" cy="16" r="6" fill="#1D63B8"/>
+                <rect x="65" y="29" width="24" height="8" rx="4" fill="#1D63B8"/>
+                <rect x="65" y="42" width="34" height="8" rx="4" fill="#1D63B8"/>
+                <rect x="65" y="55" width="44" height="9" rx="4.5" fill="#1D63B8"/>
+                <!-- N (Red) -->
+                <path d="M123 63V11H133L158 47V11H168V63H158L133 27V63H123Z" fill="#E11D38"/>
+                <!-- Z (Blue circuit outline) -->
+                <path d="M183 13H227V22L198 54H228V63H181V54L210 22H183V13Z" stroke="#1D63B8" stroke-width="4.5" stroke-linejoin="round"/>
+                <circle cx="188" cy="18" r="3.5" fill="#1D63B8"/>
+                <circle cx="222" cy="18" r="3.5" fill="#1D63B8"/>
+                <circle cx="188" cy="58" r="3.5" fill="#1D63B8"/>
+                <circle cx="222" cy="58" r="3.5" fill="#1D63B8"/>
+                <!-- S (Red) -->
+                <path d="M286 22C286 14 278 10 265 10C251 10 244 16 244 25C244 35 253 38 266 40C275 42 278 44 278 48C278 53 273 56 264 56C255 56 251 53 250 47H242C243 58 252 64 265 64C280 64 288 58 288 47C288 36 279 33 267 31C257 29 254 27 254 23C254 19 258 17 266 17C273 17 277 19 278 24L286 22Z" fill="#E11D38"/>
+                <!-- A (Red) -->
+                <path d="M297 63L317 11H328L348 63H337L333 50H312L308 63H297ZM315 41H330L322.5 21L315 41Z" fill="#E11D38"/>
+                <!-- F (Red) -->
+                <path d="M357 63V11H396V20H367V33H391V42H367V63H357Z" fill="#E11D38"/>
+                <!-- E (Blue 3-bar + dot) -->
+                <circle cx="408" cy="16" r="6" fill="#1D63B8"/>
+                <rect x="402" y="31" width="20" height="8" rx="4" fill="#1D63B8"/>
+                <rect x="402" y="50" width="30" height="9" rx="4.5" fill="#1D63B8"/>
+            </svg>
+            {subtitle_html}
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+
+apply_senzsafe_theme(st.session_state.theme)
 
 
 # =========================================================
@@ -713,7 +767,7 @@ def render_system_alert_modal(alert):
 
 with st.sidebar:
 
-    render_senzsafe_logo(width_px=185, subtitle="INFYIOT SOLUTIONS")
+    render_senzsafe_logo(width_px=175)
 
     st.divider()
 
@@ -739,6 +793,16 @@ with st.sidebar:
 
     st.divider()
 
+    selected_theme = st.radio(
+        "Theme",
+        ["Dark", "Light"],
+        index=0 if st.session_state.theme == "Dark" else 1,
+        horizontal=True,
+    )
+    if selected_theme != st.session_state.theme:
+        st.session_state.theme = selected_theme
+        st.rerun()
+
     st.subheader("SYSTEM STATUS")
     st.success("AI ENGINE READY")
     st.caption("YOLO Fire & Smoke Detection")
@@ -751,10 +815,7 @@ with st.sidebar:
 
 if st.session_state.page == "Dashboard":
 
-    render_senzsafe_logo(
-        width_px=260,
-        subtitle="AI FIRE & SMOKE MONITORING SYSTEM"
-    )
+    render_senzsafe_logo(width_px=245)
 
     st.divider()
 
@@ -1018,9 +1079,9 @@ elif st.session_state.page == "Analytics":
                 color_discrete_sequence=["#dc2626", "#f59e0b"]
             )
             fig.update_layout(
-                template="plotly_dark",
-                paper_bgcolor="#162032",
-                plot_bgcolor="#162032",
+                template="plotly_dark" if st.session_state.theme == "Dark" else "plotly_white",
+                paper_bgcolor="#162032" if st.session_state.theme == "Dark" else "#ffffff",
+                plot_bgcolor="#162032" if st.session_state.theme == "Dark" else "#ffffff",
                 font=dict(family="Inter, sans-serif", size=13)
             )
             st.plotly_chart(fig, use_container_width=True)
@@ -1031,12 +1092,12 @@ elif st.session_state.page == "Analytics":
                 counts,
                 x="Detection",
                 y="Count",
-                template="plotly_dark",
-                color_discrete_sequence=["#1e6bf1"]
+                template="plotly_dark" if st.session_state.theme == "Dark" else "plotly_white",
+                color_discrete_sequence=["#2563eb"]
             )
             fig2.update_layout(
-                paper_bgcolor="#162032",
-                plot_bgcolor="#162032",
+                paper_bgcolor="#162032" if st.session_state.theme == "Dark" else "#ffffff",
+                plot_bgcolor="#162032" if st.session_state.theme == "Dark" else "#ffffff",
                 font=dict(family="Inter, sans-serif", size=13)
             )
             st.plotly_chart(fig2, use_container_width=True)
