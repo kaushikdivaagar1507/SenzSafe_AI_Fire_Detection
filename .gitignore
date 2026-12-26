@@ -7,3 +7,5 @@ cameras.json
 dataset/
 additional_dataset/
 dataset.zip
+.streamlit/secrets.toml
+alert_settings.json

@@ -1,5 +1,6 @@
 import os
 import json
+import smtplib
 import cv2
 import time
 import threading
@@ -8,8 +9,15 @@ import streamlit.components.v1 as components
 import pandas as pd
 import plotly.express as px
 
-from datetime import datetime
+from datetime import datetime, timezone
+from email.message import EmailMessage
 from ultralytics import YOLO
+from senzsafe_db import (
+    ensure_indexes, ensure_bootstrap_admin, refresh_user, accessible_owner_ids,
+    load_cameras, save_camera, delete_camera, load_events, insert_event,
+    clear_events, list_users, update_user_access,
+)
+from senzsafe_auth import render_auth_page
 
 
 # =========================================================
@@ -31,45 +39,169 @@ st.set_page_config(
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 MODEL_PATH = os.path.join(BASE_DIR, "models", "best.pt")
 CAMERAS_FILE = os.path.join(BASE_DIR, "cameras.json")
+ALERT_SETTINGS_FILE = os.path.join(BASE_DIR, "alert_settings.json")
 
-DEFAULT_CAMERAS = [
-    {
-        "id": "cam_01",
-        "name": "BPL CCTV Camera",
-        "location": "1st Floor, Bedroom",
-        "source": (
-            "rtsp://192.168.240.11:554/"
-            "user=admin&password=&channel=1&stream=0.sdp?real_stream"
-        ),
-        "ip": "192.168.240.11",
-        "port": "554",
-        "channel": "Channel 1",
-        "stream": "Main Stream",
-        "enabled": True,
-    }
-]
+DEFAULT_ALERT_SETTINGS = {
+    "enabled": True,
+    "recipients": [],
+    "cooldown_seconds": 120,
+    "sender_email": "",
+    "smtp_host": "smtp.gmail.com",
+    "smtp_port": 465,
+    "use_ssl": True,
+}
 
 os.environ["OPENCV_FFMPEG_CAPTURE_OPTIONS"] = "rtsp_transport;tcp"
 
 
 def load_cameras_config():
-    if os.path.exists(CAMERAS_FILE):
-        try:
-            with open(CAMERAS_FILE, "r", encoding="utf-8") as f:
-                data = json.load(f)
-                if isinstance(data, list):
-                    return data
-        except Exception:
-            pass
-    return [dict(c) for c in DEFAULT_CAMERAS]
+    return load_cameras(st.session_state.auth_user)
 
 
 def save_cameras_config(cameras):
+    # Upsert each camera under its owner. Deletion is handled explicitly.
+    current_user = st.session_state.auth_user
+    for camera in cameras:
+        save_camera(current_user, camera)
+
+
+def load_alert_settings():
+    if os.path.exists(ALERT_SETTINGS_FILE):
+        try:
+            with open(ALERT_SETTINGS_FILE, "r", encoding="utf-8") as f:
+                data = json.load(f)
+                if isinstance(data, dict):
+                    merged = dict(DEFAULT_ALERT_SETTINGS)
+                    merged.update(data)
+                    return merged
+        except Exception:
+            pass
+    return dict(DEFAULT_ALERT_SETTINGS)
+
+
+def save_alert_settings(settings):
     try:
-        with open(CAMERAS_FILE, "w", encoding="utf-8") as f:
-            json.dump(cameras, f, indent=2)
+        with open(ALERT_SETTINGS_FILE, "w", encoding="utf-8") as f:
+            json.dump(settings, f, indent=2)
     except Exception:
         pass
+
+
+def parse_email_recipients(raw_text):
+    parts = raw_text.replace("\n", ",").split(",")
+    emails = []
+    for part in parts:
+        addr = part.strip()
+        if addr and "@" in addr and "." in addr.split("@")[-1] and addr not in emails:
+            emails.append(addr)
+    return emails
+
+
+def _get_smtp_password():
+    try:
+        if "SMTP_APP_PASSWORD" in st.secrets:
+            return str(st.secrets["SMTP_APP_PASSWORD"]).strip()
+    except Exception:
+        pass
+    return os.environ.get("SENZSAFE_SMTP_PASSWORD", "").strip()
+
+
+def send_alert_email_now(settings, details):
+    recipients = settings.get("recipients") or []
+    sender = (settings.get("sender_email") or "").strip()
+    password = _get_smtp_password()
+
+    if not recipients:
+        return False, "No recipient email addresses configured."
+    if not sender or not password:
+        return False, "Missing sender email or SMTP app password (set SMTP_APP_PASSWORD in Secrets or SENZSAFE_SMTP_PASSWORD env var)."
+
+    now_local = datetime.now().astimezone()
+    now_utc = datetime.now(timezone.utc)
+    time_local = now_local.strftime("%Y-%m-%d %H:%M:%S %Z")
+    time_utc = now_utc.strftime("%Y-%m-%d %H:%M:%S UTC")
+
+    camera_name = details.get("camera_name", "Unknown Camera")
+    location = details.get("location", "Unspecified Location")
+    label = str(details.get("label", "ALERT")).upper()
+    confidence = details.get("confidence", 0.0)
+    source = details.get("source", "")
+
+    conf_text = f"{confidence:.2f}%" if isinstance(confidence, (int, float)) else str(confidence)
+
+    msg = EmailMessage()
+    msg["Subject"] = f"[SENZSAFE ALERT] {label} detected — {camera_name}"
+    msg["From"] = sender
+    msg["To"] = ", ".join(recipients)
+    msg.set_content(
+        "\n".join([
+            "SenzSafe Fire & Smoke Detection Alert",
+            "------------------------------------",
+            f"Alert Type : {label}",
+            f"Confidence : {conf_text}",
+            f"Camera     : {camera_name}",
+            f"Location   : {location}",
+            f"Source     : {source}",
+            f"Time       : {time_local} ({time_utc})",
+        ])
+    )
+
+    host = (settings.get("smtp_host") or "smtp.gmail.com").strip()
+    port = int(settings.get("smtp_port") or 465)
+    use_ssl = bool(settings.get("use_ssl", True))
+
+    try:
+        if use_ssl:
+            with smtplib.SMTP_SSL(host, port, timeout=15) as server:
+                server.login(sender, password)
+                server.send_message(msg)
+        else:
+            with smtplib.SMTP(host, port, timeout=15) as server:
+                server.starttls()
+                server.login(sender, password)
+                server.send_message(msg)
+        return True, f"Alert email sent to {len(recipients)} recipient(s)."
+    except Exception as exc:
+        return False, f"SMTP error: {exc}"
+
+
+@st.cache_resource
+def get_email_cooldown_map():
+    return {}
+
+
+def trigger_alert_email_async(event_payload, source=""):
+    settings = load_alert_settings()
+    if not settings.get("enabled", True):
+        return
+    recipients = settings.get("recipients") or []
+    if not recipients:
+        return
+
+    cooldown = max(10, int(settings.get("cooldown_seconds", 120)))
+    cam_name = event_payload.get("Camera", "Unknown Camera")
+    label = event_payload.get("Detection", "ALERT")
+    key = f"{cam_name}:{label}"
+
+    cooldown_map = get_email_cooldown_map()
+    now = time.time()
+    if now - cooldown_map.get(key, 0.0) < cooldown:
+        return
+    cooldown_map[key] = now
+
+    details = {
+        "camera_name": cam_name,
+        "location": event_payload.get("Location", "Unspecified Location"),
+        "label": label,
+        "confidence": event_payload.get("Confidence", 0.0),
+        "source": source,
+    }
+
+    def _worker():
+        ok, status = send_alert_email_now(settings, details)
+        print(f"[SenzSafe Email] ok={ok} status={status}")
+
+    threading.Thread(target=_worker, daemon=True).start()
 
 
 # =========================================================
@@ -80,7 +212,7 @@ defaults = {
     "page": "Dashboard",
     "theme": "Dark",
     "cameras": None,
-    "events": [],
+    "events": None,
     "last_alert_time": {},
     "last_inference_time": 0.0,
     "confidence": 0.40,
@@ -98,8 +230,47 @@ for key, value in defaults.items():
     if key not in st.session_state:
         st.session_state[key] = value
 
+# =========================================================
+# AUTHENTICATION + ROLE-BASED ACCESS CONTROL
+# =========================================================
+
+try:
+    ensure_indexes()
+    ensure_bootstrap_admin()
+except Exception as db_error:
+    st.error(f"Cannot initialize SenzSafe database: {db_error}")
+    st.stop()
+
+if not st.session_state.get("auth_user"):
+    render_auth_page()
+    st.stop()
+
+# Re-check account status and role on every rerun so disabled users lose access.
+verified_user = refresh_user(st.session_state.auth_user.get("_id", ""))
+if not verified_user:
+    st.session_state.pop("auth_user", None)
+    st.warning("Your account is disabled or no longer available. Please sign in again.")
+    render_auth_page()
+    st.stop()
+st.session_state.auth_user = verified_user
+
 if st.session_state.cameras is None:
-    st.session_state.cameras = load_cameras_config()
+    try:
+        st.session_state.cameras = load_cameras_config()
+    except Exception as camera_error:
+        st.error(f"Could not load your cameras: {camera_error}")
+        st.session_state.cameras = []
+
+if st.session_state.events is None:
+    try:
+        st.session_state.events = load_events(st.session_state.auth_user)
+    except Exception as event_error:
+        st.error(f"Could not load your events: {event_error}")
+        st.session_state.events = []
+
+# Keep non-admin users away from administrator-only pages, even if a page key is manipulated.
+if st.session_state.auth_user["role"] != "ADMIN" and st.session_state.page in {"Settings", "User Management"}:
+    st.session_state.page = "Dashboard"
 
 
 # =========================================================
@@ -114,7 +285,6 @@ def apply_senzsafe_theme(theme="Dark"):
     header_bg = "#ffffff" if is_light else "#111b2b"
     header_border = "#e2e8f0" if is_light else "#1e2d44"
 
-    # Deep navy sidebar matching your reference screenshots in both modes
     sidebar_bg = (
         "linear-gradient(180deg, #071b3a 0%, #051329 100%)"
         if is_light else
@@ -156,13 +326,11 @@ def apply_senzsafe_theme(theme="Dark"):
                 font-size: 14px;
             }}
 
-            /* Top Header Bar */
             header[data-testid="stHeader"] {{
                 background-color: {header_bg};
                 border-bottom: 1px solid {header_border};
             }}
 
-            /* Left Sidebar */
             section[data-testid="stSidebar"] {{
                 background: {sidebar_bg};
                 border-right: 1px solid {sidebar_border};
@@ -173,13 +341,21 @@ def apply_senzsafe_theme(theme="Dark"):
                 color: {sidebar_text};
             }}
 
+            section[data-testid="stSidebar"] [data-testid="stSidebarHeader"] {{
+                height: 2.25rem !important;
+                min-height: 2.25rem !important;
+                padding: 0.25rem 0.75rem 0 0.75rem !important;
+            }}
+
             section[data-testid="stSidebar"] .block-container {{
-                padding-top: 1rem !important;
-                padding-bottom: 1rem !important;
+                padding-top: 0rem !important;
+                padding-bottom: 0.75rem !important;
+                padding-left: 1rem !important;
+                padding-right: 1rem !important;
             }}
 
             section[data-testid="stSidebar"] div[data-testid="stVerticalBlock"] {{
-                gap: 0.25rem;
+                gap: 0.18rem;
             }}
 
             section[data-testid="stSidebar"] hr {{
@@ -187,7 +363,6 @@ def apply_senzsafe_theme(theme="Dark"):
                 border-color: rgba(148, 163, 184, 0.22) !important;
             }}
 
-            /* Sidebar Menu Buttons */
             section[data-testid="stSidebar"] .stButton > button {{
                 font-size: 13.5px !important;
                 letter-spacing: 0.01em;
@@ -219,7 +394,6 @@ def apply_senzsafe_theme(theme="Dark"):
                 color: {sidebar_hover_text};
             }}
 
-            /* Main Content Headings & Hierarchy */
             h1 {{
                 font-size: 26px !important;
                 font-weight: 700 !important;
@@ -249,7 +423,6 @@ def apply_senzsafe_theme(theme="Dark"):
                 line-height: 1.5 !important;
             }}
 
-            /* Metric Cards (Dashboard & Live Monitoring) */
             div[data-testid="stMetric"] {{
                 background-color: {metric_bg};
                 border: 1px solid {metric_border};
@@ -274,7 +447,6 @@ def apply_senzsafe_theme(theme="Dark"):
                 color: {metric_val} !important;
             }}
 
-            /* Primary Buttons (Main Area) */
             .stButton > button[kind="primary"] {{
                 background-color: #2563eb;
                 border: 1px solid #3b82f6;
@@ -290,7 +462,6 @@ def apply_senzsafe_theme(theme="Dark"):
                 border-color: #60a5fa;
             }}
 
-            /* Secondary Buttons (Main Area) */
             .stButton > button[kind="secondary"] {{
                 background-color: {sec_btn_bg};
                 border: 1px solid {sec_btn_border};
@@ -304,14 +475,12 @@ def apply_senzsafe_theme(theme="Dark"):
                 border-color: #2563eb;
             }}
 
-            /* Compact Form Submit Button */
             div[data-testid="stFormSubmitButton"] > button {{
                 width: auto !important;
                 min-width: 120px;
                 padding: 6px 18px;
             }}
 
-            /* Status Boxes */
             div[data-testid="stAlert"] {{
                 border-radius: 10px;
                 border-width: 1px;
@@ -319,7 +488,6 @@ def apply_senzsafe_theme(theme="Dark"):
                 font-size: 13px !important;
             }}
 
-            /* Dataframes / Event History Table */
             div[data-testid="stDataFrame"] {{
                 background-color: {df_bg};
                 border: 1px solid {metric_border};
@@ -328,18 +496,15 @@ def apply_senzsafe_theme(theme="Dark"):
                 font-size: 13px !important;
             }}
 
-            /* Dividers */
             hr {{
                 border-color: {hr_color} !important;
             }}
 
-            /* Live Camera Image Border */
             div[data-testid="stImage"] img {{
                 border-radius: 10px;
                 border: 1px solid {img_border};
             }}
 
-            /* Restore Streamlit Material Icons */
             [data-testid="stIconMaterial"],
             [data-testid="stSidebarCollapseButton"] span,
             [data-testid="collapsedControl"] span,
@@ -360,33 +525,24 @@ def render_senzsafe_logo(width_px=220, subtitle=None):
         f'color:#94a3b8;text-transform:uppercase;margin-top:4px;">{subtitle}</div>'
         if subtitle else ""
     )
-    # Matches the SENZSAFE mark: S(red), E(blue bars), N(red), Z(circuit blue), S(red), A(red), F(red), E(blue bars)
     st.markdown(
         f"""
-        <div style="display:flex;flex-direction:column;align-items:flex-start;margin-bottom:0px;">
+        <div style="display:flex;flex-direction:column;align-items:flex-start;margin:0;padding:0;line-height:0;">
             <svg width="{width_px}" viewBox="0 0 435 76" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="SENZSAFE">
-                <!-- S (Red) -->
                 <path d="M48 22C48 14 40 10 27 10C13 10 6 16 6 25C6 35 15 38 28 40C37 42 40 44 40 48C40 53 35 56 26 56C17 56 13 53 12 47H4C5 58 14 64 27 64C42 64 50 58 50 47C50 36 41 33 29 31C19 29 16 27 16 23C16 19 20 17 28 17C35 17 39 19 40 24L48 22Z" fill="#E11D38"/>
-                <!-- E (Blue 3-bar + dot) -->
                 <circle cx="71" cy="16" r="6" fill="#1D63B8"/>
                 <rect x="65" y="29" width="24" height="8" rx="4" fill="#1D63B8"/>
                 <rect x="65" y="42" width="34" height="8" rx="4" fill="#1D63B8"/>
                 <rect x="65" y="55" width="44" height="9" rx="4.5" fill="#1D63B8"/>
-                <!-- N (Red) -->
                 <path d="M123 63V11H133L158 47V11H168V63H158L133 27V63H123Z" fill="#E11D38"/>
-                <!-- Z (Blue circuit outline) -->
                 <path d="M183 13H227V22L198 54H228V63H181V54L210 22H183V13Z" stroke="#1D63B8" stroke-width="4.5" stroke-linejoin="round"/>
                 <circle cx="188" cy="18" r="3.5" fill="#1D63B8"/>
                 <circle cx="222" cy="18" r="3.5" fill="#1D63B8"/>
                 <circle cx="188" cy="58" r="3.5" fill="#1D63B8"/>
                 <circle cx="222" cy="58" r="3.5" fill="#1D63B8"/>
-                <!-- S (Red) -->
                 <path d="M286 22C286 14 278 10 265 10C251 10 244 16 244 25C244 35 253 38 266 40C275 42 278 44 278 48C278 53 273 56 264 56C255 56 251 53 250 47H242C243 58 252 64 265 64C280 64 288 58 288 47C288 36 279 33 267 31C257 29 254 27 254 23C254 19 258 17 266 17C273 17 277 19 278 24L286 22Z" fill="#E11D38"/>
-                <!-- A (Red) -->
                 <path d="M297 63L317 11H328L348 63H337L333 50H312L308 63H297ZM315 41H330L322.5 21L315 41Z" fill="#E11D38"/>
-                <!-- F (Red) -->
                 <path d="M357 63V11H396V20H367V33H391V42H367V63H357Z" fill="#E11D38"/>
-                <!-- E (Blue 3-bar + dot) -->
                 <circle cx="408" cy="16" r="6" fill="#1D63B8"/>
                 <rect x="402" y="31" width="20" height="8" rx="4" fill="#1D63B8"/>
                 <rect x="402" y="50" width="30" height="9" rx="4.5" fill="#1D63B8"/>
@@ -409,6 +565,10 @@ def _parse_source(source_str):
     cleaned = str(source_str).strip()
     if cleaned.isdigit():
         return int(cleaned)
+    if not cleaned.lower().startswith(("rtsp://", "rtsps://", "http://", "https://")):
+        candidate = os.path.join(BASE_DIR, cleaned)
+        if os.path.exists(candidate):
+            return candidate
     return cleaned
 
 
@@ -434,7 +594,10 @@ class CameraReader:
                 if self.cap is None or not self.cap.isOpened():
                     self.connected = False
                     if isinstance(self.source, int):
-                        self.cap = cv2.VideoCapture(self.source, cv2.CAP_DSHOW)
+                        if os.name == "nt":
+                            self.cap = cv2.VideoCapture(self.source, cv2.CAP_DSHOW)
+                        else:
+                            self.cap = cv2.VideoCapture(self.source)
                     else:
                         self.cap = cv2.VideoCapture(self.source, cv2.CAP_FFMPEG)
 
@@ -485,7 +648,11 @@ def get_camera_pool():
 
 
 def sync_camera_readers(cameras):
-    pool = get_camera_pool()
+    # Keep each account's readers in its own namespace. A user's refresh must
+    # never stop another user's camera threads.
+    pool_root = get_camera_pool()
+    scope_key = str(st.session_state.auth_user["_id"])
+    pool = pool_root.setdefault(scope_key, {})
     active_ids = set()
 
     for cam in cameras:
@@ -534,7 +701,7 @@ def load_model():
 # EVENT RECORDING
 # =========================================================
 
-def record_event(class_name, confidence, camera_name="Camera", location="Unspecified Location"):
+def record_event(class_name, confidence, camera_name="Camera", location="Unspecified Location", source="", owner_id=None):
     current_time = time.time()
     class_name = class_name.lower()
     alert_key = f"{camera_name}_{class_name}"
@@ -558,7 +725,10 @@ def record_event(class_name, confidence, camera_name="Camera", location="Unspeci
         "Status": "Detected"
     }
 
+    event["Owner"] = str(owner_id or st.session_state.auth_user["_id"])
     st.session_state.events.insert(0, event)
+    insert_event(event["Owner"], event)
+    trigger_alert_email_async(event, source=source)
     return event
 
 
@@ -771,14 +941,19 @@ with st.sidebar:
 
     st.divider()
 
+    current_user = st.session_state.auth_user
+    st.markdown(f"**{current_user['name']}**")
+    st.caption(f"{current_user['email']} · {current_user['role']}")
+
     menu_items = [
         "Dashboard",
         "Live Monitoring",
         "Event History",
         "Analytics",
         "Camera Management",
-        "Settings"
     ]
+    if current_user["role"] == "ADMIN":
+        menu_items += ["User Management", "Settings"]
 
     for menu_name in menu_items:
         is_active = st.session_state.page == menu_name
@@ -790,6 +965,13 @@ with st.sidebar:
         ):
             st.session_state.page = menu_name
             st.rerun()
+
+    if st.button("Log out", use_container_width=True):
+        st.session_state.pop("auth_user", None)
+        st.session_state.cameras = None
+        st.session_state.events = None
+        st.session_state.page = "Dashboard"
+        st.rerun()
 
     st.divider()
 
@@ -814,10 +996,6 @@ with st.sidebar:
 # =========================================================
 
 if st.session_state.page == "Dashboard":
-
-    render_senzsafe_logo(width_px=245)
-
-    st.divider()
 
     st.header("Dashboard")
     st.write("Real-time AI-based fire and smoke monitoring.")
@@ -854,7 +1032,7 @@ if st.session_state.page == "Dashboard":
     st.subheader("Recent Events")
     if st.session_state.events:
         recent_df = pd.DataFrame(st.session_state.events[:5]).drop(
-            columns=["AlertId", "DisplayTime"], errors="ignore"
+            columns=["AlertId", "DisplayTime", "Owner"], errors="ignore"
         )
         st.dataframe(recent_df, use_container_width=True, hide_index=True)
     else:
@@ -994,7 +1172,9 @@ elif st.session_state.page == "Live Monitoring":
                                             cls_name,
                                             conf,
                                             cam["name"],
-                                            cam.get("location", "Unspecified Location")
+                                            cam.get("location", "Unspecified Location"),
+                                            source=cam.get("source", ""),
+                                            owner_id=cam.get("owner_id", st.session_state.auth_user["_id"])
                                         )
                                         if new_event is not None:
                                             if (
@@ -1038,11 +1218,12 @@ elif st.session_state.page == "Event History":
 
     if st.session_state.events:
         df = pd.DataFrame(st.session_state.events).drop(
-            columns=["AlertId", "DisplayTime"], errors="ignore"
+            columns=["AlertId", "DisplayTime", "Owner"], errors="ignore"
         )
         st.dataframe(df, use_container_width=True, hide_index=True)
 
         if st.button("CLEAR EVENT HISTORY", type="secondary"):
+            clear_events(st.session_state.auth_user)
             st.session_state.events = []
             st.session_state.last_alert_time = {}
             st.session_state.pending_alert = None
@@ -1116,6 +1297,18 @@ elif st.session_state.page == "Camera Management":
 
     with st.form("add_camera_form", clear_on_submit=True):
         st.subheader("Add New Camera")
+        current_user = st.session_state.auth_user
+        allowed_ids = accessible_owner_ids(current_user)
+        candidate_users = [u for u in list_users() if u.get("status") == "APPROVED"]
+        if allowed_ids is not None:
+            candidate_users = [u for u in candidate_users if str(u["_id"]) in allowed_ids]
+        owner_labels = {f"{u.get('name', 'User')} ({u.get('email', '')})": str(u["_id"]) for u in candidate_users}
+        if current_user["role"] == "USER" or not owner_labels:
+            selected_owner_id = current_user["_id"]
+            st.caption("Camera owner: your account")
+        else:
+            owner_label = st.selectbox("Camera Owner", list(owner_labels.keys()))
+            selected_owner_id = owner_labels[owner_label]
         f1, f2 = st.columns(2)
         with f1:
             cam_name = st.text_input("Camera Name *", placeholder="e.g., Lobby Cam 02")
@@ -1139,7 +1332,8 @@ elif st.session_state.page == "Camera Management":
                 st.error("Camera Name and RTSP URL / Source are required.")
             else:
                 new_cam = {
-                    "id": f"cam_{int(time.time() * 1000)}",
+                    "id": f"cam_{selected_owner_id[:8]}_{int(time.time() * 1000)}",
+                    "owner_id": selected_owner_id,
                     "name": cam_name.strip(),
                     "location": cam_location.strip() or "Unspecified Location",
                     "source": cam_source.strip(),
@@ -1166,9 +1360,10 @@ elif st.session_state.page == "Camera Management":
                 c_info, c_toggle, c_del = st.columns([5, 1.5, 1.2])
                 with c_info:
                     st.markdown(f"**{cam['name']}**  `{cam['channel']} · {cam['stream']}`")
+                    owner_name = next((u.get("name", "User") for u in list_users() if str(u["_id"]) == cam.get("owner_id")), "Unknown")
                     st.caption(
-                        f"Location: {cam.get('location', 'Unspecified Location')}  |  "
-                        f"Source: {cam['source']}  |  IP: {cam['ip']}:{cam['port']}"
+                        f"Owner: {owner_name}  |  Location: {cam.get('location', 'Unspecified Location')}  |  "
+                        f"Source: configured (credentials hidden)  |  IP: {cam.get('ip', 'N/A')}:{cam.get('port', 'N/A')}"
                     )
                 with c_toggle:
                     enabled = st.toggle(
@@ -1183,10 +1378,58 @@ elif st.session_state.page == "Camera Management":
                         st.rerun()
                 with c_del:
                     if st.button("Remove", key=f"del_{cam['id']}", type="secondary"):
+                        delete_camera(st.session_state.auth_user, cam)
                         st.session_state.cameras.pop(idx)
                         st.session_state.last_display_frames.pop(cam["id"], None)
                         save_cameras_config(st.session_state.cameras)
                         sync_camera_readers(st.session_state.cameras)
+                        st.rerun()
+
+
+# =========================================================
+# ADMIN USER MANAGEMENT PAGE
+# =========================================================
+
+elif st.session_state.page == "User Management":
+
+    st.title("User Management")
+    st.write("Approve registrations and manage SenzSafe roles and manager assignments.")
+    users = list_users()
+    managers = [u for u in users if u.get("role") == "MANAGER" and u.get("status") == "APPROVED"]
+
+    if not users:
+        st.info("No registered users yet.")
+    else:
+        for user in users:
+            uid = str(user["_id"])
+            if uid == st.session_state.auth_user["_id"]:
+                continue
+            with st.container(border=True):
+                st.markdown(f"**{user.get('name', 'User')}** · {user.get('email', '')}")
+                c1, c2, c3, c4 = st.columns([1.2, 1.2, 1.5, 1.2])
+                with c1:
+                    status_value = st.selectbox(
+                        "Status", ["PENDING", "APPROVED", "DISABLED"],
+                        index=["PENDING", "APPROVED", "DISABLED"].index(user.get("status", "PENDING")),
+                        key=f"user_status_{uid}"
+                    )
+                with c2:
+                    role_value = st.selectbox(
+                        "Role", ["USER", "MANAGER", "ADMIN"],
+                        index=["USER", "MANAGER", "ADMIN"].index(user.get("role", "USER")),
+                        key=f"user_role_{uid}"
+                    )
+                with c3:
+                    manager_choices = {"No Manager": ""}
+                    manager_choices.update({f"{m.get('name')} ({m.get('email')})": str(m["_id"]) for m in managers if str(m["_id"]) != uid})
+                    labels = list(manager_choices.keys())
+                    current_manager = user.get("manager_id") or ""
+                    selected_label = next((label for label, value in manager_choices.items() if value == current_manager), labels[0])
+                    manager_label = st.selectbox("Assigned Manager", labels, index=labels.index(selected_label), key=f"user_manager_{uid}")
+                with c4:
+                    if st.button("Save", key=f"save_user_{uid}", type="primary", use_container_width=True):
+                        update_user_access(uid, status=status_value, role=role_value, manager_id=manager_choices[manager_label])
+                        st.success("User permissions updated.")
                         st.rerun()
 
 
@@ -1197,7 +1440,7 @@ elif st.session_state.page == "Camera Management":
 elif st.session_state.page == "Settings":
 
     st.title("Settings")
-    st.write("Configure AI fire and smoke detection parameters.")
+    st.write("Configure AI fire and smoke detection parameters and alert emails.")
 
     st.subheader("AI Detection Settings")
     st.session_state.confidence = st.slider(
@@ -1208,6 +1451,89 @@ elif st.session_state.page == "Settings":
         step=0.05
     )
     st.caption("Higher confidence reduces weak detections but may miss distant or unclear fire/smoke.")
+
+    st.divider()
+    st.subheader("Email Alert Notifications")
+    alert_settings = load_alert_settings()
+
+    email_enabled = st.toggle(
+        "Send Email on Fire / Smoke Alert",
+        value=bool(alert_settings.get("enabled", True))
+    )
+    recipients_raw = st.text_area(
+        "Alert Email IDs (one or more, separated by commas or new lines)",
+        value="\n".join(alert_settings.get("recipients", [])),
+        placeholder="safety@company.com, manager@company.com",
+        height=100,
+    )
+
+    e1, e2 = st.columns(2)
+    with e1:
+        sender_email = st.text_input(
+            "Sender Email (SMTP)",
+            value=alert_settings.get("sender_email", ""),
+            placeholder="your-alerts-account@gmail.com"
+        )
+        smtp_host = st.text_input(
+            "SMTP Host",
+            value=alert_settings.get("smtp_host", "smtp.gmail.com")
+        )
+    with e2:
+        cooldown_seconds = st.number_input(
+            "Alert Cooldown (seconds)",
+            min_value=10,
+            max_value=3600,
+            value=int(alert_settings.get("cooldown_seconds", 120)),
+            step=10,
+        )
+        smtp_port = st.number_input(
+            "SMTP Port",
+            min_value=1,
+            max_value=65535,
+            value=int(alert_settings.get("smtp_port", 465)),
+        )
+
+    use_ssl = st.checkbox("Use SSL (SMTP_SSL)", value=bool(alert_settings.get("use_ssl", True)))
+    st.caption("Store your Gmail App Password in Streamlit Secrets as `SMTP_APP_PASSWORD` (cloud) or env var `SENZSAFE_SMTP_PASSWORD` (local).")
+
+    s_col1, s_col2 = st.columns(2)
+    with s_col1:
+        if st.button("Save Email Settings", type="primary", use_container_width=True):
+            parsed = parse_email_recipients(recipients_raw)
+            updated = {
+                "enabled": email_enabled,
+                "recipients": parsed,
+                "cooldown_seconds": int(cooldown_seconds),
+                "sender_email": sender_email.strip(),
+                "smtp_host": smtp_host.strip() or "smtp.gmail.com",
+                "smtp_port": int(smtp_port),
+                "use_ssl": bool(use_ssl),
+            }
+            save_alert_settings(updated)
+            st.success(f"Saved {len(parsed)} recipient email(s) to alert_settings.json.")
+    with s_col2:
+        if st.button("Send Test Alert Email", use_container_width=True):
+            parsed = parse_email_recipients(recipients_raw)
+            updated = {
+                "enabled": email_enabled,
+                "recipients": parsed,
+                "cooldown_seconds": int(cooldown_seconds),
+                "sender_email": sender_email.strip(),
+                "smtp_host": smtp_host.strip() or "smtp.gmail.com",
+                "smtp_port": int(smtp_port),
+                "use_ssl": bool(use_ssl),
+            }
+            ok, msg = send_alert_email_now(
+                updated,
+                {
+                    "camera_name": "Test Camera",
+                    "location": "Settings Page",
+                    "label": "FIRE",
+                    "confidence": 96.5,
+                    "source": "manual_test",
+                },
+            )
+            (st.success if ok else st.error)(msg)
 
     st.divider()
     st.subheader("Model Information")
